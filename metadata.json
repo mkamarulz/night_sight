@@ -1,0 +1,6 @@
+{
+  "name": "NightSight",
+  "description": "Computational night-vision and low-light photography platform powered by CameraX/Camera2, LiteRT, OpenCV, AGSL/GLSL shaders, and multi-sensor fusion.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
