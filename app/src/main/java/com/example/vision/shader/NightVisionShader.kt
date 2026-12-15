@@ -36,7 +36,7 @@ class NightVisionShaderEngine @Inject constructor() {
     }
 
     fun applyDisplayModeCpuFallback(source: Bitmap, mode: DisplayMode): Bitmap {
-        if (mode == DisplayMode.TRUE_COLOR_ENHANCED) return source
+        if (mode == DisplayMode.TRUE_COLOR_ENHANCED || mode == DisplayMode.DAY_VISION) return source
         val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val matrix = when (mode) {
@@ -65,7 +65,7 @@ class NightVisionShaderEngine @Inject constructor() {
                     0f, 0f, 0f, 1f, 0f
                 )
             )
-            DisplayMode.TRUE_COLOR_ENHANCED -> ColorMatrix()
+            DisplayMode.TRUE_COLOR_ENHANCED, DisplayMode.DAY_VISION -> ColorMatrix()
         }
         val paint = Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) }
         canvas.drawBitmap(source, 0f, 0f, paint)
@@ -88,6 +88,10 @@ class NightVisionShaderEngine @Inject constructor() {
 
             half4 main(float2 fragCoord) {
                 half4 src = uImage.eval(fragCoord);
+                if (uMode == 5) {
+                    // Normal Day Vision natural optical passthrough
+                    return half4(src.rgb, 1.0);
+                }
                 float3 rgb = clamp(float3(src.rgb) * uGain, 0.0, 1.0);
                 float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
                 // S-curve contrast boost

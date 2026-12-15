@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.domain.model.DisplayMode
 import com.example.domain.model.EnhancementStrategy
 import com.example.domain.model.ModelAvailability
 import com.example.domain.model.ModelChoice
@@ -135,5 +136,32 @@ class PipelineStrategySelectionTest {
             rollingFrameTimeMs = 36f
         )
         assertEquals(QualityTier.PERFORMANCE, decision.qualityTier)
+    }
+
+    @Test
+    fun `day vision display mode ordinal matches shader mode 5 and daylight passthrough keeps single frame`() {
+        assertEquals(5, DisplayMode.DAY_VISION.ordinal)
+        assertEquals("DAY", DisplayMode.DAY_VISION.shortCode)
+        val scene = SceneContext(
+            lux = 1200f,
+            hasLightSensor = true,
+            motionState = MotionState.HANDHELD_STEADY,
+            thermalState = ThermalState.NOMINAL,
+            batteryPercent = 85
+        )
+        val decision = useCase(
+            scene = scene,
+            preferredStrategy = EnhancementStrategy.PASSTHROUGH_FAST,
+            modelChoice = ModelChoice.AUTO,
+            requestedQuality = QualityTier.BALANCED,
+            zoomRatio = 1.0f,
+            superResOnZoom = true,
+            models = fullModels
+        )
+        assertEquals(EnhancementStrategy.PASSTHROUGH_FAST, decision.strategy)
+        assertEquals(1, decision.temporalFrameCount)
+        assertFalse(decision.enableNeuralEnhancer)
+        assertFalse(decision.enableNeuralDenoiser)
+        assertFalse(decision.suggestRedShift)
     }
 }

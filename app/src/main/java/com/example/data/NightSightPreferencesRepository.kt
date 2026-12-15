@@ -38,6 +38,7 @@ class NightSightPreferencesRepository @Inject constructor(
         val DETECT_VEHICLES = booleanPreferencesKey("detect_vehicles")
         val SHOW_HUD = booleanPreferencesKey("show_hud")
         val RED_UI_LOCK = booleanPreferencesKey("red_ui_lock")
+        val DAYLIGHT_UI_THEME = booleanPreferencesKey("daylight_ui_theme")
         val BURN_IN_HUD = booleanPreferencesKey("burn_in_hud")
         val SAVE_SIDECAR = booleanPreferencesKey("save_sidecar")
         val SAVE_DNG = booleanPreferencesKey("save_dng")
@@ -63,6 +64,7 @@ class NightSightPreferencesRepository @Inject constructor(
             ),
             showPerformanceHud = p[Keys.SHOW_HUD] ?: true,
             redUiLock = p[Keys.RED_UI_LOCK] ?: false,
+            daylightUiTheme = p[Keys.DAYLIGHT_UI_THEME] ?: false,
             burnInSensorOverlay = p[Keys.BURN_IN_HUD] ?: true,
             saveSidecarMetadata = p[Keys.SAVE_SIDECAR] ?: true,
             saveDngWithNightShot = p[Keys.SAVE_DNG] ?: true,
@@ -90,6 +92,7 @@ class NightSightPreferencesRepository @Inject constructor(
                 ),
                 showPerformanceHud = p[Keys.SHOW_HUD] ?: true,
                 redUiLock = p[Keys.RED_UI_LOCK] ?: false,
+                daylightUiTheme = p[Keys.DAYLIGHT_UI_THEME] ?: false,
                 burnInSensorOverlay = p[Keys.BURN_IN_HUD] ?: true,
                 saveSidecarMetadata = p[Keys.SAVE_SIDECAR] ?: true,
                 saveDngWithNightShot = p[Keys.SAVE_DNG] ?: true,
@@ -111,6 +114,7 @@ class NightSightPreferencesRepository @Inject constructor(
             p[Keys.DETECT_VEHICLES] = next.detectionConfig.showVehicles
             p[Keys.SHOW_HUD] = next.showPerformanceHud
             p[Keys.RED_UI_LOCK] = next.redUiLock
+            p[Keys.DAYLIGHT_UI_THEME] = next.daylightUiTheme
             p[Keys.BURN_IN_HUD] = next.burnInSensorOverlay
             p[Keys.SAVE_SIDECAR] = next.saveSidecarMetadata
             p[Keys.SAVE_DNG] = next.saveDngWithNightShot

@@ -28,7 +28,11 @@ class MainActivity : ComponentActivity() {
             val viewModel: NightSightViewModel = hiltViewModel()
             val prefs by viewModel.preferences.collectAsStateWithLifecycle()
             val useRedUi = prefs.redUiLock || prefs.displayMode == DisplayMode.RED_NIGHT_ADAPTATION
-            NightSightTheme(redAdaptationMode = useRedUi) {
+            val useDayUi = !useRedUi && (prefs.daylightUiTheme || prefs.displayMode == DisplayMode.DAY_VISION)
+            NightSightTheme(
+                redAdaptationMode = useRedUi,
+                daylightMode = useDayUi
+            ) {
                 NightSightNavHost(
                     viewModel = viewModel,
                     shaderEngine = shaderEngine

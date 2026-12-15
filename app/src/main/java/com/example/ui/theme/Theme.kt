@@ -3,7 +3,9 @@ package com.example.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
 
@@ -49,6 +51,27 @@ private val RedAdaptationScheme = darkColorScheme(
     onError = RedObsidianBg
 )
 
+private val DaylightScheme = lightColorScheme(
+    primary = DayPrimary,
+    onPrimary = Color.White,
+    primaryContainer = DaySurfaceHigh,
+    onPrimaryContainer = DayPrimary,
+    secondary = DaySecondary,
+    onSecondary = Color.White,
+    secondaryContainer = DaySurfaceHigh,
+    onSecondaryContainer = DayTextPrimary,
+    tertiary = DayTertiary,
+    background = DayBg,
+    onBackground = DayTextPrimary,
+    surface = DaySurface,
+    onSurface = DayTextPrimary,
+    surfaceVariant = DaySurfaceHigh,
+    onSurfaceVariant = DayTextSecondary,
+    outline = DayOutline,
+    error = StatusRed,
+    onError = Color.White
+)
+
 private val NightSightShapes = Shapes(
     small = RoundedCornerShape(8.dp),
     medium = RoundedCornerShape(14.dp),
@@ -58,9 +81,14 @@ private val NightSightShapes = Shapes(
 @Composable
 fun NightSightTheme(
     redAdaptationMode: Boolean = false,
+    daylightMode: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val scheme = if (redAdaptationMode) RedAdaptationScheme else TacticalPhosphorScheme
+    val scheme = when {
+        redAdaptationMode -> RedAdaptationScheme
+        daylightMode -> DaylightScheme
+        else -> TacticalPhosphorScheme
+    }
     MaterialTheme(
         colorScheme = scheme,
         typography = NightSightTypography,

@@ -8,7 +8,8 @@ enum class DisplayMode(val label: String, val shortCode: String) {
     WHITE_HOT("White-Hot", "WHOT"),
     BLACK_HOT("Black-Hot", "BHOT"),
     TRUE_COLOR_ENHANCED("True Color", "TRUE"),
-    RED_NIGHT_ADAPTATION("Red Tactical", "RED")
+    RED_NIGHT_ADAPTATION("Red Tactical", "RED"),
+    DAY_VISION("Day Vision", "DAY")
 }
 
 @Serializable
@@ -63,6 +64,7 @@ data class UserPreferences(
     val detectionConfig: DetectionOverlayConfig = DetectionOverlayConfig(),
     val showPerformanceHud: Boolean = true,
     val redUiLock: Boolean = false,
+    val daylightUiTheme: Boolean = false,
     val burnInSensorOverlay: Boolean = true,
     val saveSidecarMetadata: Boolean = true,
     val saveDngWithNightShot: Boolean = true,

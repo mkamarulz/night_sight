@@ -256,6 +256,7 @@ fun PerformanceHudCard(
 fun CameraPermissionRationaleCard(
     onRequestPermission: () -> Unit,
     onOpenCapabilities: () -> Unit,
+    onOpenDayDashboard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -317,7 +318,16 @@ fun CameraPermissionRationaleCard(
                         .height(50.dp)
                         .testTag("grant_camera_button")
                 ) {
-                    Text("Enable Optical Night Vision")
+                    Text("Enable Optical Vision")
+                }
+                androidx.compose.material3.OutlinedButton(
+                    onClick = onOpenDayDashboard,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("open_day_dashboard_from_rationale")
+                ) {
+                    Text("Open Day Vision Dashboard")
                 }
                 androidx.compose.material3.OutlinedButton(
                     onClick = onOpenCapabilities,

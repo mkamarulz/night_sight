@@ -80,9 +80,14 @@ class NightVisionPipeline @Inject constructor(
         val frameStartNs = System.nanoTime()
         try {
             val availability = _modelAvailability.value
+            val effectiveStrategyPref = if (prefs.displayMode == com.example.domain.model.DisplayMode.DAY_VISION) {
+                EnhancementStrategy.PASSTHROUGH_FAST
+            } else {
+                prefs.preferredStrategy
+            }
             val decision = strategySelector(
                 scene = scene,
-                preferredStrategy = prefs.preferredStrategy,
+                preferredStrategy = effectiveStrategyPref,
                 modelChoice = prefs.modelChoice,
                 requestedQuality = prefs.qualityTier,
                 zoomRatio = zoomRatio,

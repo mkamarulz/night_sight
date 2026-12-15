@@ -162,6 +162,28 @@ class NightSightViewModel @Inject constructor(
         }
     }
 
+    fun activateDayVision() {
+        viewModelScope.launch {
+            prefsRepo.update {
+                it.copy(
+                    displayMode = DisplayMode.DAY_VISION,
+                    daylightUiTheme = true
+                )
+            }
+        }
+    }
+
+    fun activateNightVision(mode: DisplayMode = DisplayMode.GREEN_PHOSPHOR) {
+        viewModelScope.launch {
+            prefsRepo.update {
+                it.copy(
+                    displayMode = mode,
+                    daylightUiTheme = false
+                )
+            }
+        }
+    }
+
     fun setStrategy(strategy: EnhancementStrategy) {
         viewModelScope.launch {
             prefsRepo.update { it.copy(preferredStrategy = strategy) }

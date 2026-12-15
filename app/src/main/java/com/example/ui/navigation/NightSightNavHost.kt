@@ -5,6 +5,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.capabilities.DeviceCapabilitiesScreen
+import com.example.ui.day.DayDashboardScreen
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.viewfinder.ViewfinderScreen
 import com.example.ui.viewmodel.NightSightViewModel
@@ -13,6 +14,9 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 object ViewfinderRoute
+
+@Serializable
+object DayDashboardRoute
 
 @Serializable
 object CapabilitiesRoute
@@ -34,8 +38,19 @@ fun NightSightNavHost(
             ViewfinderScreen(
                 viewModel = viewModel,
                 shaderEngine = shaderEngine,
+                onOpenDayDashboard = { navController.navigate(DayDashboardRoute) },
                 onOpenCapabilities = { navController.navigate(CapabilitiesRoute) },
                 onOpenSettings = { navController.navigate(SettingsRoute) }
+            )
+        }
+        composable<DayDashboardRoute> {
+            DayDashboardScreen(
+                viewModel = viewModel,
+                onLaunchDayCamera = { navController.popBackStack() },
+                onLaunchNightCamera = { navController.popBackStack() },
+                onOpenCapabilities = { navController.navigate(CapabilitiesRoute) },
+                onOpenSettings = { navController.navigate(SettingsRoute) },
+                onBack = { navController.popBackStack() }
             )
         }
         composable<CapabilitiesRoute> {

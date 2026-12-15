@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,6 +81,7 @@ import kotlin.math.roundToInt
 fun ViewfinderScreen(
     viewModel: NightSightViewModel,
     shaderEngine: NightVisionShaderEngine,
+    onOpenDayDashboard: () -> Unit,
     onOpenCapabilities: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -135,6 +137,7 @@ fun ViewfinderScreen(
         CameraPermissionRationaleCard(
             onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
             onOpenCapabilities = onOpenCapabilities,
+            onOpenDayDashboard = onOpenDayDashboard,
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
         )
         return
@@ -159,12 +162,13 @@ fun ViewfinderScreen(
                     .fillMaxSize()
                     .graphicsLayer {
                         if (Build.VERSION.SDK_INT >= 33) {
+                            val isDay = prefs.displayMode == DisplayMode.DAY_VISION
                             renderEffect = shaderEngine.createComposeRenderEffect(
                                 mode = prefs.displayMode,
                                 widthPx = size.width,
                                 heightPx = size.height,
-                                gain = (frameResult.decision?.targetExposureGain ?: 1.4f).coerceIn(0.9f, 2.5f),
-                                noiseGrain = scene.estimatedSceneNoise * 0.08f
+                                gain = if (isDay) 1.0f else (frameResult.decision?.targetExposureGain ?: 1.4f).coerceIn(0.9f, 2.5f),
+                                noiseGrain = if (isDay) 0f else scene.estimatedSceneNoise * 0.08f
                             ).asComposeRenderEffect()
                         }
                     }
@@ -240,6 +244,19 @@ fun ViewfinderScreen(
 
                 // Quick Top Actions
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(
+                        onClick = onOpenDayDashboard,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f), CircleShape)
+                            .testTag("open_day_dashboard_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.WbSunny,
+                            contentDescription = "Day Vision Dashboard",
+                            tint = if (prefs.displayMode == DisplayMode.DAY_VISION) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     IconButton(
                         onClick = { viewModel.updatePreferences { it.copy(showPerformanceHud = !it.showPerformanceHud) } },
                         modifier = Modifier

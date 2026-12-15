@@ -4,8 +4,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import com.example.domain.model.DisplayMode
 import com.example.domain.model.PipelineTelemetry
 import com.example.domain.model.SceneContext
+import com.example.ui.day.DayDashboardContent
 import com.example.ui.theme.NightSightTheme
 import com.example.ui.viewfinder.CameraPermissionRationaleCard
 import com.example.ui.viewfinder.PerformanceHudCard
@@ -55,5 +57,40 @@ class NightVisionUiRobolectricTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("performance_hud_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun `day dashboard content displays metrics and triggers launch and theme callbacks`() {
+        var launchedDay = false
+        var launchedNight = false
+        var toggledTheme = false
+        composeRule.setContent {
+            NightSightTheme(daylightMode = true) {
+                DayDashboardContent(
+                    scene = SceneContext(lux = 1400f, hasLightSensor = true, batteryPercent = 88, activeSensorCount = 9),
+                    activeDisplayMode = DisplayMode.DAY_VISION,
+                    daylightThemeEnabled = true,
+                    detectionEnabled = true,
+                    hudEnabled = true,
+                    lastFps = 30.0f,
+                    onToggleDaylightTheme = { toggledTheme = true },
+                    onToggleDetection = {},
+                    onToggleHud = {},
+                    onLaunchDayCamera = { launchedDay = true },
+                    onLaunchNightCamera = { launchedNight = true },
+                    onOpenCapabilities = {},
+                    onOpenSettings = {},
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("day_environment_hero_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("launch_day_camera_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("launch_night_camera_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("day_theme_toggle_button").assertIsDisplayed().performClick()
+        assertTrue(launchedDay)
+        assertTrue(launchedNight)
+        assertTrue(toggledTheme)
     }
 }
