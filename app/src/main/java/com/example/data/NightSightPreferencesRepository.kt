@@ -8,7 +8,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.model.AutoCameraProfile
 import com.example.domain.model.DetectionOverlayConfig
+import com.example.domain.model.DetectorModelChoice
 import com.example.domain.model.DisplayMode
 import com.example.domain.model.EnhancementStrategy
 import com.example.domain.model.ModelChoice
@@ -36,6 +38,7 @@ class NightSightPreferencesRepository @Inject constructor(
         val DETECT_PEOPLE = booleanPreferencesKey("detect_people")
         val DETECT_ANIMALS = booleanPreferencesKey("detect_animals")
         val DETECT_VEHICLES = booleanPreferencesKey("detect_vehicles")
+        val DETECT_ROAD_OBJECTS = booleanPreferencesKey("detect_road_objects")
         val SHOW_HUD = booleanPreferencesKey("show_hud")
         val RED_UI_LOCK = booleanPreferencesKey("red_ui_lock")
         val DAYLIGHT_UI_THEME = booleanPreferencesKey("daylight_ui_theme")
@@ -48,6 +51,13 @@ class NightSightPreferencesRepository @Inject constructor(
         val SOUND_THRESHOLD_DB = floatPreferencesKey("sound_threshold_db")
         val PREFER_GPU = booleanPreferencesKey("prefer_gpu")
         val SUPER_RES_ZOOM = booleanPreferencesKey("super_res_zoom")
+        val AUTO_CAM_CONTROL = booleanPreferencesKey("auto_cam_control")
+        val AUTO_CAM_PROFILE = stringPreferencesKey("auto_cam_profile")
+        val DETECTOR_CHOICE = stringPreferencesKey("detector_choice")
+        val AUTO_DAY_NIGHT_SWITCH = booleanPreferencesKey("auto_day_night_switch")
+        val DAY_LUX_THRESHOLD = floatPreferencesKey("day_lux_threshold")
+        val NIGHT_LUX_THRESHOLD = floatPreferencesKey("night_lux_threshold")
+        val AUTO_NIGHT_DISPLAY_MODE = stringPreferencesKey("auto_night_display_mode")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.nightSightDataStore.data.map { p ->
@@ -60,7 +70,8 @@ class NightSightPreferencesRepository @Inject constructor(
                 enabled = p[Keys.DETECT_ENABLED] ?: true,
                 showPeople = p[Keys.DETECT_PEOPLE] ?: true,
                 showAnimals = p[Keys.DETECT_ANIMALS] ?: true,
-                showVehicles = p[Keys.DETECT_VEHICLES] ?: true
+                showVehicles = p[Keys.DETECT_VEHICLES] ?: true,
+                showRoadObjects = p[Keys.DETECT_ROAD_OBJECTS] ?: true
             ),
             showPerformanceHud = p[Keys.SHOW_HUD] ?: true,
             redUiLock = p[Keys.RED_UI_LOCK] ?: false,
@@ -73,7 +84,14 @@ class NightSightPreferencesRepository @Inject constructor(
             soundTriggerEnabled = p[Keys.SOUND_TRIGGER] ?: false,
             soundTriggerDbThreshold = p[Keys.SOUND_THRESHOLD_DB] ?: 68f,
             preferGpuDelegate = p[Keys.PREFER_GPU] ?: true,
-            superResOnZoom = p[Keys.SUPER_RES_ZOOM] ?: true
+            superResOnZoom = p[Keys.SUPER_RES_ZOOM] ?: true,
+            autoCameraControlEnabled = p[Keys.AUTO_CAM_CONTROL] ?: true,
+            autoCameraProfile = enumOrDefault(p[Keys.AUTO_CAM_PROFILE], AutoCameraProfile.AUTO_DEVICE),
+            detectorChoice = enumOrDefault(p[Keys.DETECTOR_CHOICE], DetectorModelChoice.AUTO_BEST),
+            autoDayNightSwitchEnabled = p[Keys.AUTO_DAY_NIGHT_SWITCH] ?: true,
+            daySwitchLuxThreshold = p[Keys.DAY_LUX_THRESHOLD] ?: 50f,
+            nightSwitchLuxThreshold = p[Keys.NIGHT_LUX_THRESHOLD] ?: 12f,
+            autoNightDisplayMode = enumOrDefault(p[Keys.AUTO_NIGHT_DISPLAY_MODE], DisplayMode.GREEN_PHOSPHOR)
         )
     }
 
@@ -88,7 +106,8 @@ class NightSightPreferencesRepository @Inject constructor(
                     enabled = p[Keys.DETECT_ENABLED] ?: true,
                     showPeople = p[Keys.DETECT_PEOPLE] ?: true,
                     showAnimals = p[Keys.DETECT_ANIMALS] ?: true,
-                    showVehicles = p[Keys.DETECT_VEHICLES] ?: true
+                    showVehicles = p[Keys.DETECT_VEHICLES] ?: true,
+                    showRoadObjects = p[Keys.DETECT_ROAD_OBJECTS] ?: true
                 ),
                 showPerformanceHud = p[Keys.SHOW_HUD] ?: true,
                 redUiLock = p[Keys.RED_UI_LOCK] ?: false,
@@ -101,7 +120,14 @@ class NightSightPreferencesRepository @Inject constructor(
                 soundTriggerEnabled = p[Keys.SOUND_TRIGGER] ?: false,
                 soundTriggerDbThreshold = p[Keys.SOUND_THRESHOLD_DB] ?: 68f,
                 preferGpuDelegate = p[Keys.PREFER_GPU] ?: true,
-                superResOnZoom = p[Keys.SUPER_RES_ZOOM] ?: true
+                superResOnZoom = p[Keys.SUPER_RES_ZOOM] ?: true,
+                autoCameraControlEnabled = p[Keys.AUTO_CAM_CONTROL] ?: true,
+                autoCameraProfile = enumOrDefault(p[Keys.AUTO_CAM_PROFILE], AutoCameraProfile.AUTO_DEVICE),
+                detectorChoice = enumOrDefault(p[Keys.DETECTOR_CHOICE], DetectorModelChoice.AUTO_BEST),
+                autoDayNightSwitchEnabled = p[Keys.AUTO_DAY_NIGHT_SWITCH] ?: true,
+                daySwitchLuxThreshold = p[Keys.DAY_LUX_THRESHOLD] ?: 50f,
+                nightSwitchLuxThreshold = p[Keys.NIGHT_LUX_THRESHOLD] ?: 12f,
+                autoNightDisplayMode = enumOrDefault(p[Keys.AUTO_NIGHT_DISPLAY_MODE], DisplayMode.GREEN_PHOSPHOR)
             )
             val next = transform(current)
             p[Keys.DISPLAY_MODE] = next.displayMode.name
@@ -112,6 +138,7 @@ class NightSightPreferencesRepository @Inject constructor(
             p[Keys.DETECT_PEOPLE] = next.detectionConfig.showPeople
             p[Keys.DETECT_ANIMALS] = next.detectionConfig.showAnimals
             p[Keys.DETECT_VEHICLES] = next.detectionConfig.showVehicles
+            p[Keys.DETECT_ROAD_OBJECTS] = next.detectionConfig.showRoadObjects
             p[Keys.SHOW_HUD] = next.showPerformanceHud
             p[Keys.RED_UI_LOCK] = next.redUiLock
             p[Keys.DAYLIGHT_UI_THEME] = next.daylightUiTheme
@@ -124,6 +151,13 @@ class NightSightPreferencesRepository @Inject constructor(
             p[Keys.SOUND_THRESHOLD_DB] = next.soundTriggerDbThreshold
             p[Keys.PREFER_GPU] = next.preferGpuDelegate
             p[Keys.SUPER_RES_ZOOM] = next.superResOnZoom
+            p[Keys.AUTO_CAM_CONTROL] = next.autoCameraControlEnabled
+            p[Keys.AUTO_CAM_PROFILE] = next.autoCameraProfile.name
+            p[Keys.DETECTOR_CHOICE] = next.detectorChoice.name
+            p[Keys.AUTO_DAY_NIGHT_SWITCH] = next.autoDayNightSwitchEnabled
+            p[Keys.DAY_LUX_THRESHOLD] = next.daySwitchLuxThreshold
+            p[Keys.NIGHT_LUX_THRESHOLD] = next.nightSwitchLuxThreshold
+            p[Keys.AUTO_NIGHT_DISPLAY_MODE] = next.autoNightDisplayMode.name
         }
     }
 

@@ -39,10 +39,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.os.Build
+import com.example.domain.model.AutoCameraProfile
+import com.example.domain.model.DetectorModelChoice
 import com.example.domain.model.EnhancementStrategy
 import com.example.domain.model.ModelChoice
 import com.example.domain.model.QualityTier
 import com.example.domain.model.VideoCodecChoice
+import com.example.domain.usecase.OptimizeCameraForDetectionUseCase
 import com.example.ui.theme.StatusGreen
 import com.example.ui.theme.StatusYellow
 import com.example.ui.viewmodel.NightSightViewModel
@@ -58,6 +62,7 @@ fun SettingsScreen(
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val modelAvail by viewModel.modelAvailability.collectAsStateWithLifecycle()
     val scene by viewModel.sceneContext.collectAsStateWithLifecycle()
+    val isVivoX70Pro = OptimizeCameraForDetectionUseCase.isVivoX70ProDevice()
 
     val audioLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -110,6 +115,7 @@ fun SettingsScreen(
                     ModelStatusRow("Zero-DCE++ (Curve Net)", modelAvail.zeroDceReady)
                     ModelStatusRow("NAFNet-Lite (Denoiser)", modelAvail.nafNetReady)
                     ModelStatusRow("Real-ESRGAN-Lite (2x SR)", modelAvail.superResReady)
+                    ModelStatusRow("YOLO26n Road & Highway", modelAvail.yolo26Ready)
                     ModelStatusRow("EfficientDet-Lite0", modelAvail.detectorReady)
                     ModelStatusRow("OpenCV 4.10 Classical CV", modelAvail.openCvReady)
                     Spacer(Modifier.height(6.dp))
@@ -191,12 +197,29 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Object Detection Overlays
+            // 3. Object Detection Overlays (YOLO26 Road & Highway)
             item {
-                SettingsCard(title = "Low-Light Object Detection Overlays") {
+                SettingsCard(title = "YOLO26 Road & Low-Light Detection") {
+                    Text("Detector Model", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    DetectorModelChoice.entries.forEach { choice ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.updatePreferences { it.copy(detectorChoice = choice) } }
+                                .padding(vertical = 3.dp)
+                                .testTag("settings_detector_${choice.shortCode.lowercase()}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = prefs.detectorChoice == choice,
+                                onClick = { viewModel.updatePreferences { it.copy(detectorChoice = choice) } }
+                            )
+                            Text(choice.label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
                     SwitchSettingRow(
                         title = "Enable Detection Overlay",
-                        subtitle = "Runs EfficientDet-Lite0 or motion hotspot fallback",
+                        subtitle = "Runs YOLO26n Road, EfficientDet, or road-corridor CV fallback",
                         checked = prefs.detectionConfig.enabled,
                         testTag = "detect_master_switch",
                         onCheckedChange = { v ->
@@ -204,17 +227,17 @@ fun SettingsScreen(
                         }
                     )
                     SwitchSettingRow(
-                        title = "People",
-                        subtitle = "Highlight human silhouettes",
-                        checked = prefs.detectionConfig.showPeople,
-                        testTag = "detect_people_switch",
+                        title = "Vehicles (Cars, Trucks, Bikes)",
+                        subtitle = "Highlight highway vehicles and headlight/taillight pairs",
+                        checked = prefs.detectionConfig.showVehicles,
+                        testTag = "detect_vehicles_switch",
                         onCheckedChange = { v ->
-                            viewModel.updatePreferences { it.copy(detectionConfig = it.detectionConfig.copy(showPeople = v)) }
+                            viewModel.updatePreferences { it.copy(detectionConfig = it.detectionConfig.copy(showVehicles = v)) }
                         }
                     )
                     SwitchSettingRow(
                         title = "Animals / Wildlife",
-                        subtitle = "Highlight animal motion & wildlife classes",
+                        subtitle = "Highlight road-crossing animals & wildlife",
                         checked = prefs.detectionConfig.showAnimals,
                         testTag = "detect_animals_switch",
                         onCheckedChange = { v ->
@@ -222,14 +245,63 @@ fun SettingsScreen(
                         }
                     )
                     SwitchSettingRow(
-                        title = "Vehicles",
-                        subtitle = "Highlight cars, bikes, and boats",
-                        checked = prefs.detectionConfig.showVehicles,
-                        testTag = "detect_vehicles_switch",
+                        title = "Road Objects & Obstacles",
+                        subtitle = "Highlight barriers, traffic signs, and road debris",
+                        checked = prefs.detectionConfig.showRoadObjects,
+                        testTag = "detect_road_objects_switch",
                         onCheckedChange = { v ->
-                            viewModel.updatePreferences { it.copy(detectionConfig = it.detectionConfig.copy(showVehicles = v)) }
+                            viewModel.updatePreferences { it.copy(detectionConfig = it.detectionConfig.copy(showRoadObjects = v)) }
                         }
                     )
+                    SwitchSettingRow(
+                        title = "People / Pedestrians",
+                        subtitle = "Highlight roadside human silhouettes",
+                        checked = prefs.detectionConfig.showPeople,
+                        testTag = "detect_people_switch",
+                        onCheckedChange = { v ->
+                            viewModel.updatePreferences { it.copy(detectionConfig = it.detectionConfig.copy(showPeople = v)) }
+                        }
+                    )
+                }
+            }
+
+            // 3b. Camera Hardware & Night Detection Optimization (Vivo X70 Pro IMX766V Gimbal)
+            item {
+                SettingsCard(title = "Camera Hardware & Detection Optimization") {
+                    Text(
+                        text = "Detected Device: ${Build.MANUFACTURER} ${Build.MODEL}" +
+                            if (isVivoX70Pro) " (Vivo X70 Pro IMX766V Gimbal Verified)" else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isVivoX70Pro) StatusGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    SwitchSettingRow(
+                        title = "Auto Camera Control for Detection",
+                        subtitle = "Dynamically tunes Camera2 ISO, anti-blur shutter, Gimbal OIS, NR & Edge mode to boost target confidence",
+                        checked = prefs.autoCameraControlEnabled,
+                        testTag = "settings_auto_cam_switch",
+                        onCheckedChange = { v -> viewModel.setAutoCameraControlEnabled(v) }
+                    )
+                    Text(
+                        text = "Hardware Calibration Profile",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    AutoCameraProfile.entries.forEach { profile ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.setAutoCameraProfile(profile) }
+                                .padding(vertical = 3.dp)
+                                .testTag("settings_cam_profile_${profile.shortCode.lowercase()}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = prefs.autoCameraProfile == profile,
+                                onClick = { viewModel.setAutoCameraProfile(profile) }
+                            )
+                            Text(profile.label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
                 }
             }
 

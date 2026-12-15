@@ -6,7 +6,8 @@ import kotlinx.serialization.Serializable
 enum class DetectionCategory(val label: String) {
     PERSON("Person"),
     ANIMAL("Animal"),
-    VEHICLE("Vehicle")
+    VEHICLE("Vehicle"),
+    ROAD_OBJECT("Road Object")
 }
 
 @Serializable
@@ -36,13 +37,15 @@ data class PipelineTelemetry(
     val estimatedNoise: Float = 0f,
     val activeSensorCount: Int = 0,
     val droppedFrames: Long = 0L,
-    val isAdaptiveDowngraded: Boolean = false
+    val isAdaptiveDowngraded: Boolean = false,
+    val meanFrameLuma: Float = 0.5f
 )
 
 data class ModelAvailability(
     val zeroDceReady: Boolean = false,
     val nafNetReady: Boolean = false,
     val detectorReady: Boolean = false,
+    val yolo26Ready: Boolean = false,
     val superResReady: Boolean = false,
     val openCvReady: Boolean = false,
     val agslSupported: Boolean = false

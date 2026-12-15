@@ -40,12 +40,17 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import com.example.camera.ManualCameraSettings
+import com.example.domain.model.AutoCameraProfile
 import com.example.domain.model.DetectionBox
 import com.example.domain.model.DetectionCategory
 import com.example.domain.model.PipelineTelemetry
 import com.example.domain.model.SceneContext
 import com.example.domain.model.ThermalState
+import com.example.domain.usecase.AutoCameraControlDecision
 import com.example.ui.theme.StatusGreen
 import com.example.ui.theme.StatusRed
 import com.example.ui.theme.StatusYellow
@@ -61,6 +66,7 @@ fun TacticalHudCanvasOverlay(
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
     val warnColor = MaterialTheme.colorScheme.tertiary
+    val errorColor = MaterialTheme.colorScheme.error
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
@@ -106,6 +112,7 @@ fun TacticalHudCanvasOverlay(
                 DetectionCategory.PERSON -> primaryColor
                 DetectionCategory.ANIMAL -> warnColor
                 DetectionCategory.VEHICLE -> secondaryColor
+                DetectionCategory.ROAD_OBJECT -> errorColor
             }
             val left = box.leftNorm * w
             val top = box.topNorm * h
@@ -167,6 +174,8 @@ fun PerformanceHudCard(
     telemetry: PipelineTelemetry,
     scene: SceneContext,
     visible: Boolean,
+    autoCameraDecision: AutoCameraControlDecision? = null,
+    lowLightBoostActive: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(visible = visible, modifier = modifier) {
@@ -219,6 +228,18 @@ fun PerformanceHudCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (autoCameraDecision != null && autoCameraDecision.active) {
+                Text(
+                    text = "CAM ${autoCameraDecision.summaryBadge}${if (lowLightBoostActive) " · LLB" else ""}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "${autoCameraDecision.phase.label} · NR:${autoCameraDecision.noiseReductionMode.name} · LUMA:${(telemetry.meanFrameLuma * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "THRM ${scene.thermalState.label} (${"%.1f".format(scene.batteryTempC)}°C)",
@@ -257,6 +278,7 @@ fun CameraPermissionRationaleCard(
     onRequestPermission: () -> Unit,
     onOpenCapabilities: () -> Unit,
     onOpenDayDashboard: () -> Unit = {},
+    onOpenAutoVisionDashboard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -275,7 +297,7 @@ fun CameraPermissionRationaleCard(
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -292,7 +314,7 @@ fun CameraPermissionRationaleCard(
                     )
                 }
                 Text(
-                    text = "NightSight processes raw YUV frames, multi-frame alignment, and neural enhancement 100% on-device. No photos, videos, or sensor telemetry ever leave your phone.",
+                    text = "NightSight processes raw YUV frames, multi-frame alignment, and YOLO26 road detection 100% on-device. No photos, videos, or sensor telemetry ever leave your phone.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -319,6 +341,15 @@ fun CameraPermissionRationaleCard(
                         .testTag("grant_camera_button")
                 ) {
                     Text("Enable Optical Vision")
+                }
+                androidx.compose.material3.OutlinedButton(
+                    onClick = onOpenAutoVisionDashboard,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("open_auto_vision_from_rationale")
+                ) {
+                    Text("Auto Day/Night & YOLO26 Hub")
                 }
                 androidx.compose.material3.OutlinedButton(
                     onClick = onOpenDayDashboard,
@@ -350,7 +381,12 @@ fun ManualCameraControlsSheet(
     scene: SceneContext,
     exposureRange: android.util.Range<Int>,
     onUpdate: ((ManualCameraSettings) -> ManualCameraSettings) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    autoCameraControlEnabled: Boolean = true,
+    autoCameraProfile: AutoCameraProfile = AutoCameraProfile.AUTO_DEVICE,
+    autoCameraDecision: AutoCameraControlDecision? = null,
+    onToggleAutoCamera: (Boolean) -> Unit = {},
+    onSelectProfile: (AutoCameraProfile) -> Unit = {}
 ) {
     val maxIso = scene.selectedCamera?.maxIso ?: 3200
     val minIso = scene.selectedCamera?.minIso ?: 100
@@ -366,10 +402,87 @@ fun ManualCameraControlsSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Camera2 Optical & Exposure Controls",
+                text = "Camera2 Optical & Detection Controls",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary
             )
+
+            // Automatic Detection-Optimized Camera Control (Vivo X70 Pro IMX766V Gimbal + Generic)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Auto Detection Camera Control", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = "Closed-loop ISO, Gimbal OIS, anti-blur shutter & edge tuning",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = autoCameraControlEnabled && !settings.manualExposureEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled && settings.manualExposureEnabled) {
+                                onUpdate { it.copy(manualExposureEnabled = false) }
+                            }
+                            onToggleAutoCamera(enabled)
+                        },
+                        modifier = Modifier.testTag("auto_camera_control_switch")
+                    )
+                }
+
+                if (autoCameraControlEnabled) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AutoCameraProfile.entries.forEach { profile ->
+                            val selected = autoCameraProfile == profile
+                            Box(
+                                modifier = Modifier
+                                    .background(
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable { onSelectProfile(profile) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("profile_pill_${profile.shortCode.lowercase()}")
+                            ) {
+                                Text(
+                                    text = profile.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
+                    autoCameraDecision?.let { dec ->
+                        Text(
+                            text = dec.reason,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -378,7 +491,7 @@ fun ManualCameraControlsSheet(
             ) {
                 Column {
                     Text("Manual ISO & Shutter", style = MaterialTheme.typography.bodyLarge)
-                    Text("Overrides AE for tripod / long exposure", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Overrides Auto Control for manual long exposure", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(
                     checked = settings.manualExposureEnabled,

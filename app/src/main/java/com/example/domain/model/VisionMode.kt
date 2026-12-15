@@ -47,11 +47,27 @@ enum class VideoCodecChoice(val label: String, val mimeType: String) {
 }
 
 @Serializable
+enum class AutoCameraProfile(val label: String, val shortCode: String) {
+    AUTO_DEVICE("Auto Device Profile", "AUTO"),
+    VIVO_X70_PRO("Vivo X70 Pro (IMX766V Gimbal)", "X70P"),
+    GENERIC_FLAGSHIP("Standard Low-Light Curve", "STD")
+}
+
+@Serializable
+enum class DetectorModelChoice(val label: String, val shortCode: String, val assetPath: String?) {
+    AUTO_BEST("Auto (YOLO26 Priority)", "AUTO", null),
+    YOLO26_ROAD("YOLO26n Road & Highway", "YOLO26", "models/yolo26n_road_int8.tflite"),
+    EFFICIENTDET_LITE0("EfficientDet-Lite0", "EDET", "models/efficientdet_lite0_int8.tflite"),
+    ROAD_CV_ONLY("Road Contour & Motion CV", "RCV", null)
+}
+
+@Serializable
 data class DetectionOverlayConfig(
     val enabled: Boolean = true,
     val showPeople: Boolean = true,
     val showAnimals: Boolean = true,
     val showVehicles: Boolean = true,
+    val showRoadObjects: Boolean = true,
     val minConfidence: Float = 0.35f
 )
 
@@ -73,5 +89,12 @@ data class UserPreferences(
     val soundTriggerEnabled: Boolean = false,
     val soundTriggerDbThreshold: Float = 68f,
     val preferGpuDelegate: Boolean = true,
-    val superResOnZoom: Boolean = true
+    val superResOnZoom: Boolean = true,
+    val autoCameraControlEnabled: Boolean = true,
+    val autoCameraProfile: AutoCameraProfile = AutoCameraProfile.AUTO_DEVICE,
+    val detectorChoice: DetectorModelChoice = DetectorModelChoice.AUTO_BEST,
+    val autoDayNightSwitchEnabled: Boolean = true,
+    val daySwitchLuxThreshold: Float = 50f,
+    val nightSwitchLuxThreshold: Float = 12f,
+    val autoNightDisplayMode: DisplayMode = DisplayMode.GREEN_PHOSPHOR
 )

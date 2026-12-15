@@ -365,27 +365,104 @@ class OpenCvNightProcessor @Inject constructor() {
     fun detectClassicalMotionHotspots(
         input: Bitmap,
         config: DetectionOverlayConfig
+    ): List<DetectionBox> = detectRoadHighwayObjects(input, config)
+
+    /**
+     * Classical OpenCV fallback for YOLO26 Road & Highway detection when .tflite weights are absent.
+     * Combines (1) high-intensity vehicle headlight/taillight pairing in the road horizon band and
+     * (2) temporal motion + edge contour clustering inside the driving corridor.
+     */
+    fun detectRoadHighwayObjects(
+        input: Bitmap,
+        config: DetectionOverlayConfig
     ): List<DetectionBox> {
         if (!config.enabled || !isOpenCvAvailable) return emptyList()
 
+        val w = 160
+        val h = 120
         val rgba = Mat()
         Utils.bitmapToMat(input, rgba)
         val gray = Mat()
         Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
         val small = Mat()
-        Imgproc.resize(gray, small, Size(160.0, 120.0))
+        Imgproc.resize(gray, small, Size(w.toDouble(), h.toDouble()))
 
+        val boxes = mutableListOf<DetectionBox>()
+        var nextId = 1
+
+        // 1. Night/Dusk Vehicle Headlight & Taillight Pair Detection in road band (y: 25%..85%)
+        if (config.showVehicles) {
+            val brightMask = Mat()
+            Imgproc.threshold(small, brightMask, 225.0, 255.0, Imgproc.THRESH_BINARY)
+            val lampContours = ArrayList<MatOfPoint>()
+            val lampHier = Mat()
+            Imgproc.findContours(brightMask, lampContours, lampHier, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
+            val lampRects = lampContours.mapNotNull { c ->
+                val r = Imgproc.boundingRect(c)
+                c.release()
+                val cy = (r.y + r.height * 0.5f) / h
+                val area = r.width * r.height
+                if (cy in 0.25f..0.85f && area in 4..420) r else null
+            }
+            val paired = BooleanArray(lampRects.size)
+            for (i in lampRects.indices) {
+                if (paired[i] || boxes.size >= 4) continue
+                val a = lampRects[i]
+                val aCy = a.y + a.height * 0.5f
+                val aCx = a.x + a.width * 0.5f
+                for (j in i + 1 until lampRects.size) {
+                    if (paired[j]) continue
+                    val b = lampRects[j]
+                    val bCy = b.y + b.height * 0.5f
+                    val bCx = b.x + b.width * 0.5f
+                    val dy = kotlin.math.abs(aCy - bCy)
+                    val dx = kotlin.math.abs(aCx - bCx)
+                    val maxH = maxOf(a.height, b.height, 4)
+                    if (dy <= maxH * 1.4f && dx in (maxH * 1.5f)..(w * 0.45f)) {
+                        paired[i] = true
+                        paired[j] = true
+                        val minX = minOf(a.x, b.x)
+                        val maxX = maxOf(a.x + a.width, b.x + b.width)
+                        val padY = (dx * 0.35f).toInt().coerceAtLeast(6)
+                        val minY = (minOf(a.y, b.y) - padY).coerceAtLeast(0)
+                        val maxY = (maxOf(a.y + a.height, b.y + b.height) + padY / 2).coerceAtMost(h)
+                        val lNorm = (minX / w.toFloat()).coerceIn(0f, 1f)
+                        val rNorm = (maxX / w.toFloat()).coerceIn(0f, 1f)
+                        val bNorm = (maxY / h.toFloat()).coerceIn(0f, 1f)
+                        val cxNorm = (lNorm + rNorm) * 0.5f
+                        val hazardPrefix = if (bNorm >= 0.48f && cxNorm in 0.24f..0.76f) "⚠ " else ""
+                        boxes.add(
+                            DetectionBox(
+                                id = nextId++,
+                                category = DetectionCategory.VEHICLE,
+                                label = "${hazardPrefix}Vehicle (Lights)",
+                                confidence = 0.72f,
+                                leftNorm = lNorm,
+                                topNorm = (minY / h.toFloat()).coerceIn(0f, 1f),
+                                rightNorm = rNorm,
+                                bottomNorm = bNorm
+                            )
+                        )
+                        break
+                    }
+                }
+            }
+            brightMask.release()
+            lampHier.release()
+        }
+
+        // 2. Road-Corridor Motion & Silhouette Contours (vehicles, animals, pedestrians, road objects)
         val prev = prevMotionGrayMat
         if (prev == null || prev.size() != small.size()) {
             prevMotionGrayMat?.release()
             prevMotionGrayMat = small.clone()
             rgba.release(); gray.release(); small.release()
-            return emptyList()
+            return boxes
         }
 
         val diff = Mat()
         Core.absdiff(prev, small, diff)
-        Imgproc.threshold(diff, diff, 28.0, 255.0, Imgproc.THRESH_BINARY)
+        Imgproc.threshold(diff, diff, 26.0, 255.0, Imgproc.THRESH_BINARY)
         val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0))
         Imgproc.dilate(diff, diff, kernel)
 
@@ -393,48 +470,78 @@ class OpenCvNightProcessor @Inject constructor() {
         val hierarchy = Mat()
         Imgproc.findContours(diff, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
 
-        val boxes = mutableListOf<DetectionBox>()
-        var nextId = 1
         for (c in contours) {
             val rect = Imgproc.boundingRect(c)
-            val areaNorm = (rect.width * rect.height) / (160f * 120f)
-            if (areaNorm < 0.015f || areaNorm > 0.65f) {
+            val areaNorm = (rect.width * rect.height) / (w * h.toFloat())
+            if (areaNorm < 0.012f || areaNorm > 0.65f) {
                 c.release()
                 continue
             }
             val aspect = rect.height.toFloat() / rect.width.coerceAtLeast(1)
+            val bottomNorm = ((rect.y + rect.height) / h.toFloat()).coerceIn(0f, 1f)
             val category = when {
                 aspect > 1.35f -> DetectionCategory.PERSON
-                areaNorm > 0.12f -> DetectionCategory.VEHICLE
+                areaNorm > 0.09f || aspect < 0.72f -> DetectionCategory.VEHICLE
+                bottomNorm >= 0.55f && areaNorm < 0.035f -> DetectionCategory.ROAD_OBJECT
                 else -> DetectionCategory.ANIMAL
             }
             val show = when (category) {
                 DetectionCategory.PERSON -> config.showPeople
                 DetectionCategory.ANIMAL -> config.showAnimals
                 DetectionCategory.VEHICLE -> config.showVehicles
+                DetectionCategory.ROAD_OBJECT -> config.showRoadObjects
             }
             if (show) {
+                val lNorm = (rect.x / w.toFloat()).coerceIn(0f, 1f)
+                val rNorm = ((rect.x + rect.width) / w.toFloat()).coerceIn(0f, 1f)
+                val cxNorm = (lNorm + rNorm) * 0.5f
+                val hazardPrefix = if (bottomNorm >= 0.48f && cxNorm in 0.24f..0.76f) "⚠ " else ""
                 boxes.add(
                     DetectionBox(
                         id = nextId++,
                         category = category,
-                        label = "${category.label} (Motion)",
-                        confidence = (0.45f + areaNorm).coerceAtMost(0.92f),
-                        leftNorm = (rect.x / 160f).coerceIn(0f, 1f),
-                        topNorm = (rect.y / 120f).coerceIn(0f, 1f),
-                        rightNorm = ((rect.x + rect.width) / 160f).coerceIn(0f, 1f),
-                        bottomNorm = ((rect.y + rect.height) / 120f).coerceIn(0f, 1f)
+                        label = "$hazardPrefix${category.label} (YOLO26-CV)",
+                        confidence = (0.48f + areaNorm).coerceAtMost(0.90f),
+                        leftNorm = lNorm,
+                        topNorm = (rect.y / h.toFloat()).coerceIn(0f, 1f),
+                        rightNorm = rNorm,
+                        bottomNorm = bottomNorm
                     )
                 )
             }
             c.release()
-            if (boxes.size >= 5) break
+            if (boxes.size >= 6) break
         }
 
         prev.release()
         prevMotionGrayMat = small.clone()
         rgba.release(); gray.release(); small.release(); diff.release(); kernel.release(); hierarchy.release()
         return boxes
+    }
+
+    fun estimateNormalizedMeanLuma(input: Bitmap): Float {
+        val w = input.width
+        val h = input.height
+        if (w <= 0 || h <= 0) return 0.5f
+        val stepX = (w / 24).coerceAtLeast(1)
+        val stepY = (h / 24).coerceAtLeast(1)
+        var sum = 0.0
+        var count = 0
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                val px = input.getPixel(x, y)
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+                sum += (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+                count++
+                x += stepX
+            }
+            y += stepY
+        }
+        return if (count > 0) (sum / count).toFloat().coerceIn(0f, 1f) else 0.5f
     }
 
     private fun fallbackGainBitmap(input: Bitmap, gain: Float): Bitmap {

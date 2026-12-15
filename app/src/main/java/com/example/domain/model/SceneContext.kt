@@ -56,7 +56,11 @@ data class SelectedCameraInfo(
     val supportsOis: Boolean = false,
     val hasFlash: Boolean = false,
     val hasDepth: Boolean = false,
-    val hasIr: Boolean = false
+    val hasIr: Boolean = false,
+    val hardwareLevel: String = "FULL",
+    val supportsEis: Boolean = false,
+    val supportsLowLightBoostAe: Boolean = false,
+    val sensorWidthMm: Float = 0f
 )
 
 @Serializable

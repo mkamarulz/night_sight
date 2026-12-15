@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.ui.autovision.AutoVisionDashboardScreen
 import com.example.ui.capabilities.DeviceCapabilitiesScreen
 import com.example.ui.day.DayDashboardScreen
 import com.example.ui.settings.SettingsScreen
@@ -17,6 +18,9 @@ object ViewfinderRoute
 
 @Serializable
 object DayDashboardRoute
+
+@Serializable
+object AutoVisionDashboardRoute
 
 @Serializable
 object CapabilitiesRoute
@@ -39,6 +43,7 @@ fun NightSightNavHost(
                 viewModel = viewModel,
                 shaderEngine = shaderEngine,
                 onOpenDayDashboard = { navController.navigate(DayDashboardRoute) },
+                onOpenAutoVisionDashboard = { navController.navigate(AutoVisionDashboardRoute) },
                 onOpenCapabilities = { navController.navigate(CapabilitiesRoute) },
                 onOpenSettings = { navController.navigate(SettingsRoute) }
             )
@@ -48,6 +53,16 @@ fun NightSightNavHost(
                 viewModel = viewModel,
                 onLaunchDayCamera = { navController.popBackStack() },
                 onLaunchNightCamera = { navController.popBackStack() },
+                onOpenCapabilities = { navController.navigate(CapabilitiesRoute) },
+                onOpenSettings = { navController.navigate(SettingsRoute) },
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable<AutoVisionDashboardRoute> {
+            AutoVisionDashboardScreen(
+                viewModel = viewModel,
+                onOpenViewfinder = { navController.popBackStack() },
+                onOpenDayDashboard = { navController.navigate(DayDashboardRoute) },
                 onOpenCapabilities = { navController.navigate(CapabilitiesRoute) },
                 onOpenSettings = { navController.navigate(SettingsRoute) },
                 onBack = { navController.popBackStack() }

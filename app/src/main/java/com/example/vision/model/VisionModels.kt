@@ -310,6 +310,7 @@ class EfficientDetLiteRtModel(
                 DetectionCategory.PERSON -> config.showPeople
                 DetectionCategory.ANIMAL -> config.showAnimals
                 DetectionCategory.VEHICLE -> config.showVehicles
+                DetectionCategory.ROAD_OBJECT -> config.showRoadObjects
             }
             if (!allowed) continue
             boxes.add(
@@ -333,12 +334,46 @@ class EfficientDetLiteRtModel(
     private fun mapCocoClassToNightCategory(classId: Int): DetectionCategory? = when (classId) {
         0 -> DetectionCategory.PERSON
         in 1..8 -> DetectionCategory.VEHICLE // bicycle, car, motorcycle, bus, train, truck, boat
+        in 9..13 -> DetectionCategory.ROAD_OBJECT // traffic light, hydrant, stop sign, meter, barrier
         in 14..23 -> DetectionCategory.ANIMAL // bird, cat, dog, horse, sheep, cow, bear, deer
         else -> null
     }
 
     companion object {
         const val ASSET_PATH = "models/efficientdet_lite0_int8.tflite"
+    }
+}
+
+class Yolo26LiteRtModel(
+    context: Context,
+    preferGpu: Boolean,
+    dispatcher: CoroutineDispatcher
+) : NightObjectDetectorModel {
+    private val runner = LiteRtImageModelRunner(
+        context = context,
+        assetPath = ASSET_PATH,
+        inputWidth = INPUT_SIZE,
+        inputHeight = INPUT_SIZE,
+        preferGpu = preferGpu,
+        dispatcher = dispatcher
+    )
+    override val modelName: String = "YOLO26n Road & Highway"
+    override val isReady: Boolean get() = runner.isLoaded
+    override val activeDelegate: String get() = runner.activeDelegate
+
+    suspend fun warmUp(): Boolean = runner.ensureLoaded()
+
+    override suspend fun detect(input: Bitmap, config: DetectionOverlayConfig): List<DetectionBox> {
+        if (!config.enabled || !runner.isLoaded) return emptyList()
+        val raw = runner.runRawFloatOutput(input) ?: return emptyList()
+        return Yolo26RoadDecoder.decode(rawOutput = raw, inputSize = INPUT_SIZE, config = config)
+    }
+
+    override fun close() = runner.close()
+
+    companion object {
+        const val INPUT_SIZE = 320
+        const val ASSET_PATH = "models/yolo26n_road_int8.tflite"
     }
 }
 
@@ -356,17 +391,20 @@ class LiteRtModelManager @Inject constructor(
     val nafNet = NafNetLiteRtModel(context, preferGpu = true, dispatcher = inferenceDispatcher)
     val esrgan = EsrganLiteRtModel(context, preferGpu = true, dispatcher = inferenceDispatcher)
     val detector = EfficientDetLiteRtModel(context, preferGpu = true, dispatcher = inferenceDispatcher)
+    val yolo26Detector = Yolo26LiteRtModel(context, preferGpu = true, dispatcher = inferenceDispatcher)
 
     suspend fun warmUpAll(): ModelAvailability {
         val z = zeroDce.warmUp()
         val n = nafNet.warmUp()
         val s = esrgan.warmUp()
         val d = detector.warmUp()
+        val y = yolo26Detector.warmUp()
         return ModelAvailability(
             zeroDceReady = z,
             nafNetReady = n,
             superResReady = s,
             detectorReady = d,
+            yolo26Ready = y,
             openCvReady = true,
             agslSupported = android.os.Build.VERSION.SDK_INT >= 33
         )
@@ -376,6 +414,7 @@ class LiteRtModelManager @Inject constructor(
         zeroDceReady = zeroDce.isReady,
         nafNetReady = nafNet.isReady,
         detectorReady = detector.isReady,
+        yolo26Ready = yolo26Detector.isReady,
         superResReady = esrgan.isReady,
         openCvReady = openCvReady,
         agslSupported = android.os.Build.VERSION.SDK_INT >= 33
@@ -386,5 +425,6 @@ class LiteRtModelManager @Inject constructor(
         nafNet.close()
         esrgan.close()
         detector.close()
+        yolo26Detector.close()
     }
 }

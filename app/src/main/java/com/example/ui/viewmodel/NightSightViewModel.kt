@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.camera.CameraController
 import com.example.camera.ManualCameraSettings
 import com.example.data.NightSightPreferencesRepository
+import com.example.domain.model.AutoCameraProfile
 import com.example.domain.model.DeviceCapabilitiesReport
 import com.example.domain.model.DisplayMode
 import com.example.domain.model.EnhancementStrategy
@@ -17,6 +18,10 @@ import com.example.domain.model.SceneContext
 import com.example.domain.model.StageBenchmarkEntry
 import com.example.domain.model.UserPreferences
 import com.example.domain.model.VideoCodecChoice
+import com.example.domain.usecase.AutoCameraControlDecision
+import com.example.domain.usecase.AutoDayNightEvaluation
+import com.example.domain.usecase.EvaluateAutoDayNightModeUseCase
+import com.example.domain.usecase.OptimizeCameraForDetectionUseCase
 import com.example.media.MediaCodecVideoRecorder
 import com.example.media.MediaSaver
 import com.example.sensors.SensorCapabilityScanner
@@ -32,6 +37,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -52,7 +58,9 @@ class NightSightViewModel @Inject constructor(
     private val pipeline: NightVisionPipeline,
     private val videoRecorder: MediaCodecVideoRecorder,
     private val mediaSaver: MediaSaver,
-    private val prefsRepo: NightSightPreferencesRepository
+    private val prefsRepo: NightSightPreferencesRepository,
+    private val optimizeCameraForDetection: OptimizeCameraForDetectionUseCase,
+    private val evaluateAutoDayNightMode: EvaluateAutoDayNightModeUseCase
 ) : ViewModel() {
 
     val sceneContext: StateFlow<SceneContext> = sensorFusionEngine.sceneContext
@@ -68,9 +76,16 @@ class NightSightViewModel @Inject constructor(
     val cameraReady: StateFlow<Boolean> = cameraController.cameraReady
     val zoomRange: StateFlow<Pair<Float, Float>> = cameraController.zoomRange
     val exposureRange: StateFlow<android.util.Range<Int>> = cameraController.exposureCompRange
+    val lowLightBoostActive: StateFlow<Boolean> = cameraController.lowLightBoostActive
 
     private val _manualSettings = MutableStateFlow(ManualCameraSettings())
     val manualSettings: StateFlow<ManualCameraSettings> = _manualSettings.asStateFlow()
+
+    private val _autoCameraDecision = MutableStateFlow<AutoCameraControlDecision?>(null)
+    val autoCameraDecision: StateFlow<AutoCameraControlDecision?> = _autoCameraDecision.asStateFlow()
+
+    private val _autoDayNightEvaluation = MutableStateFlow<AutoDayNightEvaluation?>(null)
+    val autoDayNightEvaluation: StateFlow<AutoDayNightEvaluation?> = _autoDayNightEvaluation.asStateFlow()
 
     private val _recordingState = MutableStateFlow(RecordingUiState())
     val recordingState: StateFlow<RecordingUiState> = _recordingState.asStateFlow()
@@ -88,6 +103,9 @@ class NightSightViewModel @Inject constructor(
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
     private var recordingTimerJob: Job? = null
+    private var lastAutoCamApplyMs: Long = 0L
+    private var lastAutoCamSignature: String = ""
+    private var lastDayNightTransitionMs: Long = 0L
 
     init {
         viewModelScope.launch(Dispatchers.Default) {
@@ -110,7 +128,85 @@ class NightSightViewModel @Inject constructor(
                 }
             }
         }
+
+        // Closed-loop automatic Camera2 control for night-vision detection optimization
+        viewModelScope.launch {
+            combine(
+                sceneContext,
+                preferences,
+                latestFrame,
+                cameraReady,
+                _manualSettings
+            ) { scene, prefs, frame, ready, manual ->
+                AutoCamLoopInput(scene, prefs, frame, ready, manual)
+            }.collect { input ->
+                if (!input.prefs.autoCameraControlEnabled || input.manual.manualExposureEnabled) {
+                    _autoCameraDecision.value = null
+                    lastAutoCamSignature = ""
+                    return@collect
+                }
+                val decision = optimizeCameraForDetection(
+                    scene = input.scene,
+                    selectedCamera = input.scene.selectedCamera,
+                    detections = input.frame.detections,
+                    displayMode = input.prefs.displayMode,
+                    detectionEnabled = input.prefs.detectionConfig.enabled,
+                    profilePreference = input.prefs.autoCameraProfile,
+                    rollingFrameMeanLuma = input.frame.telemetry.meanFrameLuma,
+                    previousDecision = _autoCameraDecision.value
+                )
+                _autoCameraDecision.value = decision
+
+                if (input.ready) {
+                    val now = System.currentTimeMillis()
+                    val sig = "${decision.useClosedLoopIsoShutter}|${decision.targetIso}|${decision.targetExposureNs}|" +
+                        "${decision.targetEvCompensation}|${decision.targetMinFps}|${decision.afMode}|" +
+                        "${decision.noiseReductionMode}|${decision.edgeMode}|${decision.enableLowLightBoostAe}|${decision.active}"
+                    if (sig != lastAutoCamSignature && (now - lastAutoCamApplyMs >= 350L || lastAutoCamSignature.isEmpty())) {
+                        lastAutoCamSignature = sig
+                        lastAutoCamApplyMs = now
+                        cameraController.applyDetectionOptimizedSettings(decision, input.manual)
+                    }
+                }
+            }
+        }
+
+        // Automatic Day Vision <-> Night Vision switching with hysteresis & dwell protection
+        viewModelScope.launch {
+            combine(sceneContext, preferences) { scene, prefs -> scene to prefs }
+                .collect { (scene, prefs) ->
+                    val now = System.currentTimeMillis()
+                    val eval = evaluateAutoDayNightMode(
+                        scene = scene,
+                        currentDisplayMode = prefs.displayMode,
+                        autoSwitchEnabled = prefs.autoDayNightSwitchEnabled,
+                        dayThresholdLux = prefs.daySwitchLuxThreshold,
+                        nightThresholdLux = prefs.nightSwitchLuxThreshold,
+                        preferredNightMode = prefs.autoNightDisplayMode,
+                        nowMs = now,
+                        lastTransitionMs = lastDayNightTransitionMs
+                    )
+                    _autoDayNightEvaluation.value = eval
+                    if (eval.shouldSwitch && eval.targetDisplayMode != prefs.displayMode) {
+                        lastDayNightTransitionMs = now
+                        prefsRepo.update {
+                            it.copy(
+                                displayMode = eval.targetDisplayMode,
+                                daylightUiTheme = eval.daylightUiTheme
+                            )
+                        }
+                    }
+                }
+        }
     }
+
+    private data class AutoCamLoopInput(
+        val scene: SceneContext,
+        val prefs: UserPreferences,
+        val frame: EnhancedFrameResult,
+        val ready: Boolean,
+        val manual: ManualCameraSettings
+    )
 
     fun startSensors() {
         sensorFusionEngine.start(_capabilitiesReport.value?.let { capabilityScanner.selectBestLowLightCamera(it) })
@@ -132,6 +228,22 @@ class NightSightViewModel @Inject constructor(
                 onAnalyzeFrame = { proxy -> onFrameFromCamera(proxy) }
             )
             cameraController.applyManualSettings(_manualSettings.value)
+            val prefs = preferences.value
+            if (prefs.autoCameraControlEnabled && !_manualSettings.value.manualExposureEnabled) {
+                val decision = optimizeCameraForDetection(
+                    scene = sceneContext.value,
+                    selectedCamera = selectedCam,
+                    detections = latestFrame.value.detections,
+                    displayMode = prefs.displayMode,
+                    detectionEnabled = prefs.detectionConfig.enabled,
+                    profilePreference = prefs.autoCameraProfile,
+                    rollingFrameMeanLuma = latestFrame.value.telemetry.meanFrameLuma,
+                    previousDecision = _autoCameraDecision.value
+                )
+                _autoCameraDecision.value = decision
+                lastAutoCamApplyMs = System.currentTimeMillis()
+                cameraController.applyDetectionOptimizedSettings(decision, _manualSettings.value)
+            }
         }
     }
 
@@ -158,7 +270,36 @@ class NightSightViewModel @Inject constructor(
 
     fun setDisplayMode(mode: DisplayMode) {
         viewModelScope.launch {
-            prefsRepo.update { it.copy(displayMode = mode) }
+            prefsRepo.update {
+                it.copy(
+                    displayMode = mode,
+                    daylightUiTheme = (mode == DisplayMode.DAY_VISION),
+                    autoDayNightSwitchEnabled = false
+                )
+            }
+        }
+    }
+
+    fun setAutoDayNightSwitchEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            lastDayNightTransitionMs = 0L
+            prefsRepo.update { it.copy(autoDayNightSwitchEnabled = enabled) }
+        }
+    }
+
+    fun setAutoCameraControlEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.update { it.copy(autoCameraControlEnabled = enabled) }
+            if (!enabled) {
+                _autoCameraDecision.value = null
+                cameraController.applyManualSettings(_manualSettings.value)
+            }
+        }
+    }
+
+    fun setAutoCameraProfile(profile: AutoCameraProfile) {
+        viewModelScope.launch {
+            prefsRepo.update { it.copy(autoCameraProfile = profile, autoCameraControlEnabled = true) }
         }
     }
 

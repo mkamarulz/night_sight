@@ -65,8 +65,21 @@ class SensorCapabilityScanner @Inject constructor(
             val expRange = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
             val caps = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toSet().orEmpty()
             val oisModes = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.toSet().orEmpty()
+            val eisModes = chars.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)?.toSet().orEmpty()
+            val aeModes = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES)?.toSet().orEmpty()
             val flashAvailable = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             val cfa = chars.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT)
+            val sensorSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+            val hwLevelInt = chars.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)
+            val hwLevel = when (hwLevelInt) {
+                CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_3 -> "LEVEL_3"
+                CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_FULL -> "FULL"
+                CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED -> "LIMITED"
+                CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_EXTERNAL -> "EXTERNAL"
+                else -> "LEGACY"
+            }
+            val supportsLlbAe = Build.VERSION.SDK_INT >= 35 &&
+                CameraMetadata.CONTROL_AE_MODE_ON_LOW_LIGHT_BOOST_BRIGHTNESS_PRIORITY in aeModes
 
             SelectedCameraInfo(
                 cameraId = targetId,
@@ -84,7 +97,11 @@ class SensorCapabilityScanner @Inject constructor(
                 hasFlash = flashAvailable,
                 hasDepth = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT in caps,
                 hasIr = cfa == CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO ||
-                    cfa == CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_NIR
+                    cfa == CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_NIR,
+                hardwareLevel = hwLevel,
+                supportsEis = CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON in eisModes,
+                supportsLowLightBoostAe = supportsLlbAe,
+                sensorWidthMm = sensorSize?.width ?: 0f
             )
         }.getOrNull()
     }
@@ -194,10 +211,12 @@ class SensorCapabilityScanner @Inject constructor(
                 if (facing == "BACK") score += 40
                 if (hwLevel == "LEVEL_3" || hwLevel == "FULL") score += 25
                 if (supportsRaw) score += 15
-                if (supportsOis) score += 15
+                if (supportsOis) score += 18
                 val minAperture = apertures.minOrNull() ?: 2.4f
-                score += ((3.0f - minAperture).coerceAtLeast(0f) * 15f).toInt()
+                score += ((3.0f - minAperture).coerceAtLeast(0f) * 18f).toInt()
+                if ((sensorSize?.width ?: 0f) >= 7.0f) score += 12 // Large main sensor (e.g., IMX766V)
                 if ((isoRange?.upper ?: 0) >= 6400) score += 10
+                if (id == "0") score += 5 // Prefer primary logical/main back lens over aux telephoto/ultrawide
 
                 val status = when {
                     hwLevel == "LEVEL_3" || hwLevel == "FULL" -> SensorStatus.GREEN

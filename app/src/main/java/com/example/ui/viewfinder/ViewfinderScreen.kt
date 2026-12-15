@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.Camera
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
@@ -49,6 +50,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -82,6 +84,7 @@ fun ViewfinderScreen(
     viewModel: NightSightViewModel,
     shaderEngine: NightVisionShaderEngine,
     onOpenDayDashboard: () -> Unit,
+    onOpenAutoVisionDashboard: () -> Unit = {},
     onOpenCapabilities: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -112,6 +115,8 @@ fun ViewfinderScreen(
     val zoomRange by viewModel.zoomRange.collectAsStateWithLifecycle()
     val exposureRange by viewModel.exposureRange.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val autoCameraDecision by viewModel.autoCameraDecision.collectAsStateWithLifecycle()
+    val lowLightBoostActive by viewModel.lowLightBoostActive.collectAsStateWithLifecycle()
 
     var showManualSheet by remember { mutableStateOf(false) }
 
@@ -138,6 +143,7 @@ fun ViewfinderScreen(
             onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
             onOpenCapabilities = onOpenCapabilities,
             onOpenDayDashboard = onOpenDayDashboard,
+            onOpenAutoVisionDashboard = onOpenAutoVisionDashboard,
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
         )
         return
@@ -245,6 +251,19 @@ fun ViewfinderScreen(
                 // Quick Top Actions
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     IconButton(
+                        onClick = onOpenAutoVisionDashboard,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f), CircleShape)
+                            .testTag("open_auto_vision_dashboard_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.BrightnessAuto,
+                            contentDescription = "Auto Day/Night & YOLO26 Hub",
+                            tint = if (prefs.autoDayNightSwitchEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(
                         onClick = onOpenDayDashboard,
                         modifier = Modifier
                             .size(48.dp)
@@ -301,10 +320,40 @@ fun ViewfinderScreen(
 
             Spacer(Modifier.height(8.dp))
 
+            autoCameraDecision?.takeIf { it.active }?.let { dec ->
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.78f))
+                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                        .clickable { showManualSheet = true }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("auto_cam_status_chip"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = dec.summaryBadge + if (lowLightBoostActive) " · LLB" else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = dec.phase.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+
             PerformanceHudCard(
                 telemetry = frameResult.telemetry,
                 scene = scene,
-                visible = prefs.showPerformanceHud
+                visible = prefs.showPerformanceHud,
+                autoCameraDecision = autoCameraDecision,
+                lowLightBoostActive = lowLightBoostActive
             )
 
             Spacer(Modifier.height(6.dp))
@@ -528,7 +577,12 @@ fun ViewfinderScreen(
             scene = scene,
             exposureRange = exposureRange,
             onUpdate = { viewModel.updateManualSettings(it) },
-            onDismiss = { showManualSheet = false }
+            onDismiss = { showManualSheet = false },
+            autoCameraControlEnabled = prefs.autoCameraControlEnabled,
+            autoCameraProfile = prefs.autoCameraProfile,
+            autoCameraDecision = autoCameraDecision,
+            onToggleAutoCamera = { viewModel.setAutoCameraControlEnabled(it) },
+            onSelectProfile = { viewModel.setAutoCameraProfile(it) }
         )
     }
 }

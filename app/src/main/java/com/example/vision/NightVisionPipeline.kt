@@ -185,15 +185,37 @@ class NightVisionPipeline @Inject constructor(
             workingBmp = enhancedBmp
             enhanceMs = (System.nanoTime() - tEnhance) / 1e6f
 
-            // Stage 4: Low-light Object Detection (throttled to every 3rd frame to protect >= 30 FPS)
+            // Stage 4: Road & Highway Object Detection (YOLO26 -> EfficientDet -> Classical Road CV fallback, throttled to every 3rd frame)
+            val meanLuma = openCvProcessor.estimateNormalizedMeanLuma(workingBmp)
             frameCounter++
             val prevDetections = _latestFrame.value.detections
             val detections = if (prefs.detectionConfig.enabled && (frameCounter % 3L == 0L || prevDetections.isEmpty())) {
                 val tDet = System.nanoTime()
-                val found = if (availability.detectorReady) {
-                    modelManager.detector.detect(workingBmp, prefs.detectionConfig)
-                } else {
-                    openCvProcessor.detectClassicalMotionHotspots(workingBmp, prefs.detectionConfig)
+                val found = when (prefs.detectorChoice) {
+                    com.example.domain.model.DetectorModelChoice.YOLO26_ROAD -> {
+                        if (availability.yolo26Ready) {
+                            modelManager.yolo26Detector.detect(workingBmp, prefs.detectionConfig)
+                        } else {
+                            openCvProcessor.detectRoadHighwayObjects(workingBmp, prefs.detectionConfig)
+                        }
+                    }
+                    com.example.domain.model.DetectorModelChoice.EFFICIENTDET_LITE0 -> {
+                        if (availability.detectorReady) {
+                            modelManager.detector.detect(workingBmp, prefs.detectionConfig)
+                        } else {
+                            openCvProcessor.detectRoadHighwayObjects(workingBmp, prefs.detectionConfig)
+                        }
+                    }
+                    com.example.domain.model.DetectorModelChoice.ROAD_CV_ONLY -> {
+                        openCvProcessor.detectRoadHighwayObjects(workingBmp, prefs.detectionConfig)
+                    }
+                    com.example.domain.model.DetectorModelChoice.AUTO_BEST -> {
+                        when {
+                            availability.yolo26Ready -> modelManager.yolo26Detector.detect(workingBmp, prefs.detectionConfig)
+                            availability.detectorReady -> modelManager.detector.detect(workingBmp, prefs.detectionConfig)
+                            else -> openCvProcessor.detectRoadHighwayObjects(workingBmp, prefs.detectionConfig)
+                        }
+                    }
                 }
                 detectMs = (System.nanoTime() - tDet) / 1e6f
                 found
@@ -231,7 +253,8 @@ class NightVisionPipeline @Inject constructor(
                 estimatedNoise = scene.estimatedSceneNoise,
                 activeSensorCount = scene.activeSensorCount,
                 droppedFrames = droppedFrames,
-                isAdaptiveDowngraded = decision.qualityTier != prefs.qualityTier
+                isAdaptiveDowngraded = decision.qualityTier != prefs.qualityTier,
+                meanFrameLuma = meanLuma
             )
 
             // Feed recorder with software-mapped color bitmap if recording is active

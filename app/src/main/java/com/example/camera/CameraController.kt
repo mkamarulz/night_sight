@@ -5,7 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
+import android.os.Build
 import android.util.Log
 import android.util.Range
 import androidx.annotation.OptIn
@@ -20,12 +22,17 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
+import androidx.camera.core.LowLightBoostState
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.example.domain.model.SelectedCameraInfo
+import com.example.domain.usecase.AutoAfMode
+import com.example.domain.usecase.AutoCameraControlDecision
+import com.example.domain.usecase.IspEdgeMode
+import com.example.domain.usecase.IspNoiseReductionMode
 import com.example.vision.classical.OpenCvNightProcessor
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.nio.ByteBuffer
@@ -70,6 +77,9 @@ class CameraController @Inject constructor(
 
     private val _zoomRange = MutableStateFlow(1.0f to 8.0f)
     val zoomRange: StateFlow<Pair<Float, Float>> = _zoomRange.asStateFlow()
+
+    private val _lowLightBoostActive = MutableStateFlow(false)
+    val lowLightBoostActive: StateFlow<Boolean> = _lowLightBoostActive.asStateFlow()
 
     @OptIn(ExperimentalCamera2Interop::class)
     suspend fun bindCamera(
@@ -135,6 +145,13 @@ class CameraController @Inject constructor(
             if (zoomState != null) {
                 _zoomRange.value = zoomState.minZoomRatio to zoomState.maxZoomRatio.coerceAtMost(8f)
             }
+            if (Build.VERSION.SDK_INT >= 35 && cam.cameraInfo.isLowLightBoostSupported) {
+                cam.cameraInfo.lowLightBoostState.observe(lifecycleOwner) { state ->
+                    _lowLightBoostActive.value = (state == LowLightBoostState.ACTIVE)
+                }
+            } else {
+                _lowLightBoostActive.value = false
+            }
             _cameraReady.value = true
         }.onFailure { err ->
             Log.e(TAG, "Failed to bind CameraX use cases", err)
@@ -186,6 +203,104 @@ class CameraController @Inject constructor(
             c2Control.setCaptureRequestOptions(optionsBuilder.build())
         }.onFailure { e ->
             Log.w(TAG, "Camera2Interop applySettings warning: ${e.message}")
+        }
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    fun applyDetectionOptimizedSettings(
+        decision: AutoCameraControlDecision,
+        manualSettings: ManualCameraSettings
+    ) {
+        val cam = boundCamera ?: return
+        if (manualSettings.manualExposureEnabled || !decision.active) return
+
+        runCatching {
+            val c2Control = Camera2CameraControl.from(cam.cameraControl)
+            val optionsBuilder = CaptureRequestOptions.Builder()
+
+            optionsBuilder.setCaptureRequestOption(
+                CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+                Range(decision.targetMinFps, decision.targetMaxFps)
+            )
+
+            optionsBuilder.setCaptureRequestOption(
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                if (decision.enableOisGimbal) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
+                else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF
+            )
+
+            optionsBuilder.setCaptureRequestOption(
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                if (decision.enableEisFallback) CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
+                else CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            )
+
+            val nrCode = when (decision.noiseReductionMode) {
+                IspNoiseReductionMode.OFF -> CameraMetadata.NOISE_REDUCTION_MODE_OFF
+                IspNoiseReductionMode.FAST -> CameraMetadata.NOISE_REDUCTION_MODE_FAST
+                IspNoiseReductionMode.MINIMAL -> CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL
+                IspNoiseReductionMode.HIGH_QUALITY -> CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY
+            }
+            optionsBuilder.setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, nrCode)
+
+            val edgeCode = when (decision.edgeMode) {
+                IspEdgeMode.OFF -> CameraMetadata.EDGE_MODE_OFF
+                IspEdgeMode.FAST -> CameraMetadata.EDGE_MODE_FAST
+                IspEdgeMode.HIGH_QUALITY -> CameraMetadata.EDGE_MODE_HIGH_QUALITY
+            }
+            optionsBuilder.setCaptureRequestOption(CaptureRequest.EDGE_MODE, edgeCode)
+
+            if (decision.useClosedLoopIsoShutter) {
+                if (Build.VERSION.SDK_INT >= 35 && cam.cameraInfo.isLowLightBoostSupported) {
+                    cam.cameraControl.enableLowLightBoostAsync(false)
+                }
+                optionsBuilder
+                    .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                    .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, decision.targetIso)
+                    .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, decision.targetExposureNs)
+            } else {
+                val useLlb = Build.VERSION.SDK_INT >= 35 &&
+                    cam.cameraInfo.isLowLightBoostSupported &&
+                    decision.enableLowLightBoostAe
+                if (Build.VERSION.SDK_INT >= 35 && cam.cameraInfo.isLowLightBoostSupported) {
+                    cam.cameraControl.enableLowLightBoostAsync(useLlb)
+                }
+                if (!useLlb) {
+                    optionsBuilder.setCaptureRequestOption(
+                        CaptureRequest.CONTROL_AE_MODE,
+                        CaptureRequest.CONTROL_AE_MODE_ON
+                    )
+                    val range = cam.cameraInfo.exposureState.exposureCompensationRange
+                    val clampedEv = decision.targetEvCompensation.coerceIn(range.lower, range.upper)
+                    cam.cameraControl.setExposureCompensationIndex(clampedEv)
+                }
+            }
+
+            // Respect user's manual focus lock if explicitly toggled, otherwise apply anti-hunt AF mode
+            val userFocus = manualSettings.focusDistanceDiopters
+            if (userFocus != null) {
+                optionsBuilder
+                    .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                    .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, userFocus.coerceAtLeast(0f))
+            } else {
+                when (decision.afMode) {
+                    AutoAfMode.CONTINUOUS_VIDEO -> optionsBuilder.setCaptureRequestOption(
+                        CaptureRequest.CONTROL_AF_MODE,
+                        CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+                    )
+                    AutoAfMode.CONTINUOUS_PICTURE -> optionsBuilder.setCaptureRequestOption(
+                        CaptureRequest.CONTROL_AF_MODE,
+                        CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                    )
+                    AutoAfMode.INFINITY_LOCK -> optionsBuilder
+                        .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                        .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, 0.0f)
+                }
+            }
+
+            c2Control.setCaptureRequestOptions(optionsBuilder.build())
+        }.onFailure { e ->
+            Log.w(TAG, "Camera2Interop auto-detection optimization warning: ${e.message}")
         }
     }
 
